@@ -65,6 +65,9 @@ Received 50 samples. Final counters: produced=51 delivered=51 dropped=0 pending=
 DeletePlan     -> done
 ```
 
+(The client printed 50 samples while the server counted 51 as delivered: the client's 5 s timer stopped the stream
+with the last sample still in flight.)
+
 The full terminal recording is in [`docs/demo.cast`](docs/demo.cast) (asciinema format). Play it with
 `asciinema play docs/demo.cast`, or re-create it with `scripts/demo.sh`.
 
