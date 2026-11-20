@@ -1,0 +1,16 @@
+CPU: Intel(R) Xeon(R) Processor @ 2.10GHz
+Logical cores: 4
+OS: Ubuntu 24.04.5 LTS (X64)
+Runtime: .NET 8.0.34
+Server GC: False
+Control loop alone: period=10 ms, spin threshold=2 ms, duration=20 s, no data collection
+
+iterations           : 2000
+samples produced     : 19991
+skipped slots        : 0
+mean interval        : 10000.0 us
+deviation p50        : 0.3 us
+deviation p99        : 5.6 us
+deviation p99.9      : 1608.9 us
+deviation max        : 1609.1 us
+final true temp      : 350.00 degC (setpoint 350)

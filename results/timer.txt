@@ -1,0 +1,14 @@
+CPU: Intel(R) Xeon(R) Processor @ 2.10GHz
+Logical cores: 4
+OS: Ubuntu 24.04.5 LTS (X64)
+Runtime: .NET 8.0.34
+Server GC: False
+
+Stopwatch.IsHighResolution : True
+Stopwatch.Frequency        : 1,000,000,000 Hz (1.0 ns/tick)
+
+Thread.Sleep(1) x1000: requested 1 ms, actual (ms)
+  min 1.035   p50 1.093   p99 1.183   max 1.568
+
+Spin-wait to a 200 us deadline x1000: overshoot (us)
+  min 0.03   p50 0.28   p99 65.96   max 2021.19

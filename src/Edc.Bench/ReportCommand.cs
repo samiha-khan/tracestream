@@ -50,11 +50,44 @@ internal static class ReportCommand
         Table(sb, "GC pause time during the window (ms)", f, keys, r => r.GcPauseMs);
         Table(sb, "Client load-generator CPU (cores busy)", f, keys.Where(k => k.Clients > 0).ToList(), r => r.ClientCpuCores);
 
+        Pooled(sb, f);
+
         int bad = f.Runs.Count(r => r.ClientOutOfOrder > 0);
         sb.AppendLine($"Sequence-order violations seen by clients across all runs: {f.Runs.Sum(r => r.ClientOutOfOrder)} (runs affected: {bad}).");
         sb.AppendLine();
         return sb.ToString();
     }
+
+    /// <summary>Pools every run with the same client count (all plan rates) to get more samples per cell.</summary>
+    private static void Pooled(StringBuilder sb, BenchFile f)
+    {
+        sb.AppendLine("#### Pooled over all plan rates, by client count");
+        sb.AppendLine();
+        sb.AppendLine("Each cell pools every run with that client count (3 repetitions x number of rates). Lower is better.");
+        sb.AppendLine();
+        sb.AppendLine("| Clients | Runs per design | Metric | A mean | A median | B mean | B median |");
+        sb.AppendLine("|---:|---:|---|---:|---:|---:|---:|");
+        foreach (int clients in f.Runs.Select(r => r.Clients).Distinct().OrderBy(x => x))
+        {
+            var a = f.Runs.Where(r => r.Design == "Coupled" && r.Clients == clients).ToList();
+            var b = f.Runs.Where(r => r.Design == "Decoupled" && r.Clients == clients).ToList();
+            if (a.Count == 0 || b.Count == 0) continue;
+            void Row(string name, Func<RunRecord, double> m) =>
+                sb.AppendLine($"| {clients} | {a.Count} / {b.Count} | {name} | {Num(a.Average(m))} | {Num(Median(a.Select(m)))} | {Num(b.Average(m))} | {Num(Median(b.Select(m)))} |");
+            Row("deviation p99 (us)", r => r.P99DevUs);
+            Row("deviation max (us)", r => r.MaxDevUs);
+            Row("server CPU (cores)", r => r.ServerCpuCores);
+        }
+        sb.AppendLine();
+    }
+
+    private static double Median(IEnumerable<double> values)
+    {
+        var v = values.OrderBy(x => x).ToArray();
+        return v.Length % 2 == 1 ? v[v.Length / 2] : (v[v.Length / 2 - 1] + v[v.Length / 2]) / 2;
+    }
+
+    private static string Num(double x) => Math.Abs(x) >= 100 ? x.ToString("F0") : Math.Abs(x) >= 10 ? x.ToString("F1") : x.ToString("F2");
 
     private static void Table(StringBuilder sb, string title, BenchFile f, List<(int Clients, int RateHz)> keys, Func<RunRecord, double> metric)
     {
@@ -84,7 +117,6 @@ internal static class ReportCommand
     private static string Fmt(Agg? a)
     {
         if (a is null) return "-";
-        string F(double x) => Math.Abs(x) >= 100 ? x.ToString("F0") : Math.Abs(x) >= 10 ? x.ToString("F1") : x.ToString("F2");
-        return $"{F(a.Mean)} ({F(a.Min)}-{F(a.Max)})";
+        return $"{Num(a.Mean)} ({Num(a.Min)}-{Num(a.Max)})";
     }
 }
