@@ -38,6 +38,21 @@ public sealed class PlanRegistry
     /// <summary>Snapshot of the currently active plans (safe to enumerate from any thread).</summary>
     public TracePlan[] ActivePlans => _active;
 
+    /// <summary>Sum of the counters of every plan currently registered (active or not).</summary>
+    public PlanStats AggregateStats()
+    {
+        TracePlan[] plans;
+        lock (_lock) plans = _plans.Values.ToArray();
+        long produced = 0, delivered = 0, overflow = 0, upstream = 0, discarded = 0, pending = 0;
+        foreach (var p in plans)
+        {
+            var s = p.Stats;
+            produced += s.Produced; delivered += s.Delivered; overflow += s.DroppedOverflow;
+            upstream += s.DroppedUpstream; discarded += s.DroppedDiscarded; pending += s.Pending;
+        }
+        return new PlanStats(produced, delivered, overflow, upstream, discarded, pending);
+    }
+
     public TracePlan Create(string owner, IReadOnlyList<SensorId> sensors, int sampleRateHz, int bufferSize)
     {
         Validate(sensors, sampleRateHz, bufferSize);
