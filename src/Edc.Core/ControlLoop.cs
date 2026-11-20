@@ -37,6 +37,9 @@ public sealed class ControlLoopResult
     public required long[] StartTicks { get; init; }
     public required long[] PublishTicks { get; init; }
     public required long Frequency { get; init; }
+
+    /// <summary>Stopwatch timestamp of the loop's time origin: sample k is due at T0Ticks + k / SensorRateHz.</summary>
+    public required long T0Ticks { get; init; }
     public required long Iterations { get; init; }
     public required long SkippedSlots { get; init; }
     public required long SamplesProduced { get; init; }
@@ -188,6 +191,7 @@ public sealed class ControlLoop
             StartTicks = starts.AsSpan(0, (int)recorded).ToArray(),
             PublishTicks = publishTicks.AsSpan(0, (int)recorded).ToArray(),
             Frequency = freq,
+            T0Ticks = t0,
             Iterations = Interlocked.Read(ref _iterations),
             SkippedSlots = skipped,
             SamplesProduced = produced,

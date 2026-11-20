@@ -17,6 +17,16 @@ public sealed record ServerOptions
     /// <summary>Maximum samples sent in one TraceBatch message.</summary>
     public int MaxBatchSamples { get; init; } = 256;
 
+    /// <summary>Start the simulated chamber and its control loop inside the server. Tests turn this off.</summary>
+    public bool RunChamber { get; init; } = true;
+
+    /// <summary>Coupled (Design A) or Decoupled (Design B).</summary>
+    public DesignMode Design { get; init; } = DesignMode.Decoupled;
+
+    public double ControlPeriodMs { get; init; } = 10.0;
+
+    public double SpinThresholdMs { get; init; } = 2.0;
+
     public PlanLimits Limits { get; init; } = new();
 }
 
@@ -37,6 +47,12 @@ public static class ServerHost
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(new PlanRegistry(options.SensorRateHz, options.Limits));
         builder.Services.AddGrpc();
+
+        if (options.RunChamber)
+        {
+            builder.Services.AddSingleton<ChamberHostedService>();
+            builder.Services.AddHostedService(sp => sp.GetRequiredService<ChamberHostedService>());
+        }
 
         var app = builder.Build();
         app.MapGrpcService<DataCollectionService>();

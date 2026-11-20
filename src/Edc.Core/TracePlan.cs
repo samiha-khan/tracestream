@@ -74,6 +74,9 @@ public sealed class TracePlan
     public PlanSpec Spec { get; }
     public PlanState State => _state;
 
+    /// <summary>True while a client stream holds this plan's single stream slot.</summary>
+    public bool StreamAttached { get { lock (_gate) return _streamAttached; } }
+
     public PlanStats Stats => new(
         Interlocked.Read(ref _produced),
         Interlocked.Read(ref _delivered),

@@ -29,6 +29,12 @@ public sealed class PlanRegistry
 
     public int SensorRateHz { get; }
 
+    /// <summary>Raised after a plan becomes active (not raised on the dispatch path).</summary>
+    public event Action<TracePlan>? PlanActivated;
+
+    /// <summary>Raised after a plan stops being active (deactivated or deleted).</summary>
+    public event Action<TracePlan>? PlanDeactivated;
+
     /// <summary>Snapshot of the currently active plans (safe to enumerate from any thread).</summary>
     public TracePlan[] ActivePlans => _active;
 
@@ -64,6 +70,7 @@ public sealed class PlanRegistry
         var plan = Get(owner, planId);
         plan.Activate();
         RebuildActive();
+        PlanActivated?.Invoke(plan);
         return plan;
     }
 
@@ -72,6 +79,7 @@ public sealed class PlanRegistry
         var plan = Get(owner, planId);
         plan.Deactivate();
         RebuildActive();
+        PlanDeactivated?.Invoke(plan);
         return plan;
     }
 
@@ -81,6 +89,7 @@ public sealed class PlanRegistry
         plan.Deactivate();
         lock (_lock) _plans.Remove(planId);
         RebuildActive();
+        PlanDeactivated?.Invoke(plan);
         return plan.Stats;
     }
 

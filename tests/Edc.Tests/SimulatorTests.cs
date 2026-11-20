@@ -170,9 +170,13 @@ public class ControlLoopTests
         var result = loop.Run(TimeSpan.FromMilliseconds(500));
 
         Assert.Equal(result.SamplesProduced, sink.Samples.Count);
-        // 50 iterations start at 0..490 ms; the last drains samples due by then: 49 * 10 + 1 = 491
-        // (more only if the last iteration started late).
-        Assert.InRange(sink.Samples.Count, 491, 510);
+
+        // The loop drains every sensor sample due by the START of its last iteration:
+        // count = floor((lastStart - t0) * rate) + 1. Computed from the recorded timestamps, so the check
+        // is exact (+-1 for floating-point rounding) however loaded the host is.
+        double elapsedMs = (result.StartTicks[^1] - result.T0Ticks) * 1000.0 / result.Frequency;
+        long expected = (long)Math.Floor(elapsedMs) + 1;
+        Assert.InRange(sink.Samples.Count, expected - 1, expected + 1);
         for (int i = 0; i < sink.Samples.Count; i++)
         {
             Assert.Equal(i, sink.Samples[i].Sequence);

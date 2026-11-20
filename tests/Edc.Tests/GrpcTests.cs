@@ -16,7 +16,7 @@ public sealed class ServerFixture : IAsyncLifetime
     public PlanRegistry Registry { get; private set; } = null!;
     public GrpcChannel Channel { get; private set; } = null!;
 
-    public ServerOptions Options { get; init; } = new() { Port = 0 };
+    public ServerOptions Options { get; init; } = new() { Port = 0, RunChamber = false };
 
     public async Task InitializeAsync()
     {
@@ -34,6 +34,18 @@ public sealed class ServerFixture : IAsyncLifetime
     }
 
     public DataCollection.DataCollectionClient Client() => new(Channel);
+
+    /// <summary>Block until the server has attached a stream to the plan (the RPC has really arrived).</summary>
+    public async Task WaitForStreamAsync(string owner, string planId)
+    {
+        var plan = Registry.Get(owner, planId);
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (!plan.StreamAttached)
+        {
+            if (DateTime.UtcNow > deadline) throw new TimeoutException($"Stream for {planId} never attached.");
+            await Task.Delay(5);
+        }
+    }
 
     public static Metadata As(string clientId) => new() { { DataCollectionService.ClientIdHeader, clientId } };
 }
@@ -147,6 +159,7 @@ public class GrpcStreamingTests : IClassFixture<ServerFixture>
 
         using var call = c.StreamTraces(new StreamTracesRequest { PlanId = plan.PlanId }, h);
         var reading = ReadUntilFinal(call);
+        await _s.WaitForStreamAsync("ordered", plan.PlanId);
 
         const int n = 5000;
         for (int from = 0; from < n; from += 10) _s.Registry.Dispatch(Synthetic.Block(from, 10));
@@ -196,6 +209,7 @@ public class GrpcStreamingTests : IClassFixture<ServerFixture>
         // The client finally connects: it gets the newest 100, and the sequence gap shows what it missed.
         using var call = c.StreamTraces(new StreamTracesRequest { PlanId = plan.PlanId }, h);
         var reading = ReadUntilFinal(call);
+        await _s.WaitForStreamAsync("stalled", plan.PlanId);
         await c.DeactivatePlanAsync(new PlanRef { PlanId = plan.PlanId }, h);
         var batches = await reading;
         var samples = batches.SelectMany(b => b.Samples).ToList();
@@ -228,6 +242,8 @@ public class GrpcStreamingTests : IClassFixture<ServerFixture>
         using var callB = c.StreamTraces(new StreamTracesRequest { PlanId = pb.PlanId }, hb);
         var readA = ReadUntilFinal(callA);
         var readB = ReadUntilFinal(callB);
+        await _s.WaitForStreamAsync("client-a", pa.PlanId);
+        await _s.WaitForStreamAsync("client-b", pb.PlanId);
 
         for (int from = 0; from < 2000; from += 10) _s.Registry.Dispatch(Synthetic.Block(from, 10));
         await c.DeactivatePlanAsync(new PlanRef { PlanId = pa.PlanId }, ha);
@@ -258,7 +274,7 @@ public class GrpcStreamingTests : IClassFixture<ServerFixture>
 
         using var first = c.StreamTraces(new StreamTracesRequest { PlanId = plan.PlanId }, h);
         var firstReading = ReadUntilFinal(first);
-        await Task.Delay(300); // let the first stream attach
+        await _s.WaitForStreamAsync("double-stream", plan.PlanId);
 
         using var second = c.StreamTraces(new StreamTracesRequest { PlanId = plan.PlanId }, h);
         var ex = await Assert.ThrowsAsync<RpcException>(async () => await second.ResponseStream.MoveNext(CancellationToken.None));
