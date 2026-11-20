@@ -91,8 +91,11 @@ internal static class ClientCommand
                 if (!signalled) { signalled = true; onFirstData(); }
             }
         }
-        catch (OperationCanceledException) { }
-        catch (RpcException e) when (e.StatusCode == StatusCode.Cancelled) { }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            // We asked the stream to stop. Depending on timing gRPC reports that as OperationCanceledException,
+            // Cancelled, or Unavailable ("request was aborted"); all of them mean a normal shutdown here.
+        }
         return (received, gaps, outOfOrder);
     }
 }

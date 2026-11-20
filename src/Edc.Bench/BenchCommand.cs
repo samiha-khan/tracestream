@@ -62,7 +62,11 @@ public sealed record RunRecord
     public long ClientOutOfOrder { get; init; }
 }
 
-public sealed record BenchFile(EnvironmentInfo Environment, BenchSettings Settings, string StartedUtc, List<RunRecord> Runs);
+public sealed record BenchFile(EnvironmentInfo Environment, BenchSettings Settings, string StartedUtc, List<RunRecord> Runs)
+{
+    /// <summary>Anything a reader of the results should know about how the run was produced (e.g. resumed).</summary>
+    public List<string> Notes { get; init; } = new();
+}
 
 internal static class BenchCommand
 {
@@ -90,13 +94,19 @@ internal static class BenchCommand
         var settings = new BenchSettings(window, warmup, reps, 10.0, 2.0, 1000, PlanBuffer, SensorsPerPlan,
             "dotnet run -c Release --project src/Edc.Bench -- bench " + string.Join(' ', opts.Select(kv => $"--{kv.Key} {kv.Value}")));
         var file = new BenchFile(EnvironmentInfo.Capture(), settings, DateTime.UtcNow.ToString("o"), new List<RunRecord>());
+        if (opts.ContainsKey("resume") && File.Exists(outPath))
+        {
+            file = JsonSerializer.Deserialize<BenchFile>(File.ReadAllText(outPath))!;
+            file.Notes.Add($"Resumed at {DateTime.UtcNow:o} (UTC) with {file.Runs.Count} runs already recorded; the earlier invocation had stopped early because the client load generator crashed while shutting down after a measurement window.");
+            Console.WriteLine($"Resuming: {file.Runs.Count} runs already recorded in {outPath}");
+        }
 
         Console.WriteLine(file.Environment);
         int total = reps * configs.Count * designs.Length;
         Console.WriteLine($"{total} runs x {window} s window (+ warm-up), {reps} repetitions, interleaved");
         Console.WriteLine();
 
-        int done = 0;
+        int done = file.Runs.Count;
         for (int rep = 1; rep <= reps; rep++)
         {
             foreach (var (clients, rate) in configs)
@@ -105,6 +115,8 @@ internal static class BenchCommand
                 var order = rep % 2 == 1 ? designs : designs.Reverse().ToArray();
                 foreach (var design in order)
                 {
+                    if (file.Runs.Any(x => x.Design == design.ToString() && x.Clients == clients && x.RateHz == rate && x.Rep == rep))
+                        continue; // already measured (resume)
                     var rec = await RunOne(design, clients, rate, rep, window, warmup);
                     file.Runs.Add(rec);
                     done++;

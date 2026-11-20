@@ -32,6 +32,7 @@ internal static class ReportCommand
         sb.AppendLine($"- Per run: {s.WarmupSeconds} s warm-up, then a {s.WindowSeconds} s measurement window; {s.Repetitions} repetitions per configuration");
         sb.AppendLine($"- Each client: 1 plan, {s.SensorsPerPlan} sensors, buffer {s.PlanBufferSamples} samples, own HTTP/2 connection, reads as fast as it can");
         sb.AppendLine($"- Run started (UTC): {f.StartedUtc}");
+        foreach (var note in f.Notes) sb.AppendLine($"- Note: {note}");
         sb.AppendLine();
         sb.AppendLine("Cells are `mean (min-max)` over the repetitions. **A** = coupled (lock), **B** = decoupled (lock-free ring).");
         sb.AppendLine();
