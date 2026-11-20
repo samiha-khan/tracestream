@@ -1,0 +1,93 @@
+// Data-collection API modeled on SEMI EDA ("Interface A") concepts:
+// a client defines a collection plan at runtime (which sensors, what rate, how much
+// buffering), activates it, and receives trace data as a server-side stream.
+//
+// This is NOT an implementation of, and does not claim compliance with, any SEMI standard.
+syntax = "proto3";
+
+package edc.v1;
+
+option csharp_namespace = "EquipmentDataCollection.Contracts";
+
+enum Sensor {
+  SENSOR_UNSPECIFIED = 0;
+  SENSOR_TEMPERATURE = 1;  // degC
+  SENSOR_PRESSURE = 2;     // mTorr
+  SENSOR_RF_POWER = 3;     // W
+  SENSOR_GAS_FLOW = 4;     // sccm
+}
+
+enum PlanState {
+  PLAN_STATE_UNSPECIFIED = 0;
+  PLAN_STATE_INACTIVE = 1;
+  PLAN_STATE_ACTIVE = 2;
+}
+
+// Every sample that enters a plan is accounted for. When the system is quiescent:
+//   produced = delivered + dropped_overflow + dropped_upstream + dropped_discarded + pending
+message PlanCounters {
+  uint64 produced = 1;           // samples selected for this plan (after rate decimation)
+  uint64 delivered = 2;          // samples handed to the gRPC stream
+  uint64 dropped_overflow = 3;   // evicted from the bounded buffer (drop-oldest policy)
+  uint64 dropped_upstream = 4;   // lost before reaching the plan (collector fell behind the source)
+  uint64 dropped_discarded = 5;  // discarded on deactivate/delete/send failure
+  uint64 pending = 6;            // currently sitting in the buffer
+}
+
+message CreatePlanRequest {
+  repeated Sensor sensors = 1;
+  uint32 sample_rate_hz = 2;  // must be > 0 and <= the equipment sensor rate
+  uint32 buffer_size = 3;     // max samples buffered for this plan before the oldest is dropped
+}
+
+message PlanInfo {
+  string plan_id = 1;
+  repeated Sensor sensors = 2;
+  uint32 sample_rate_hz = 3;
+  uint32 buffer_size = 4;
+  PlanState state = 5;
+  PlanCounters counters = 6;
+}
+
+message PlanRef {
+  string plan_id = 1;
+}
+
+message DeletePlanResponse {
+  PlanCounters final_counters = 1;
+}
+
+message StreamTracesRequest {
+  string plan_id = 1;
+}
+
+message SensorValue {
+  Sensor sensor = 1;
+  double value = 2;
+}
+
+message TraceSample {
+  // Per-plan sequence number, assigned when the sample is selected for the plan, BEFORE any drop.
+  // A gap in this sequence therefore means samples were dropped; dropped counters say how many.
+  uint64 sequence = 1;
+  int64 timestamp_ns = 2;  // Unix epoch nanoseconds, taken when the sensors were sampled
+  repeated SensorValue values = 3;
+}
+
+message TraceBatch {
+  string plan_id = 1;
+  repeated TraceSample samples = 2;
+  PlanCounters counters = 3;  // counters just before this batch was sent
+  bool final = 4;             // last message of the stream; counters are final
+}
+
+// Clients identify themselves with the "x-client-id" request header. Plans belong to the
+// client that created them; other clients cannot see or touch them.
+service DataCollection {
+  rpc CreatePlan(CreatePlanRequest) returns (PlanInfo);
+  rpc ActivatePlan(PlanRef) returns (PlanInfo);
+  rpc DeactivatePlan(PlanRef) returns (PlanInfo);
+  rpc DeletePlan(PlanRef) returns (DeletePlanResponse);
+  rpc GetPlan(PlanRef) returns (PlanInfo);
+  rpc StreamTraces(StreamTracesRequest) returns (stream TraceBatch);
+}

@@ -2,6 +2,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Edc.Core\Edc.Core.csproj" />
+    <ProjectReference Include="..\Edc.Contracts\Edc.Contracts.csproj" />
+    <ProjectReference Include="..\Edc.Server\Edc.Server.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Grpc.Net.Client" Version="2.85.0" />
   </ItemGroup>
 
   <PropertyGroup>
