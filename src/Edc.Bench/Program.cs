@@ -21,6 +21,8 @@ public static class Program
                                                  Full benchmark: control-loop jitter vs. clients and plan rate
                   report [--in results/benchmark.json] [--out FILE]
                                                  Render benchmark JSON as Markdown tables
+                  watch [--address URL] [--rate HZ] [--sensors temperature,pressure] [--seconds N]
+                                                 Human-readable client: create a plan, stream traces, print them
                   client --address URL --clients N --rate HZ
                                                  Load generator (started by 'bench'; not normally run by hand)
                 """);
@@ -35,6 +37,7 @@ public static class Program
             "bench" => BenchCommand.Run(opts).GetAwaiter().GetResult(),
             "client" => ClientCommand.Run(opts).GetAwaiter().GetResult(),
             "report" => ReportCommand.Run(opts),
+            "watch" => WatchCommand.Run(opts).GetAwaiter().GetResult(),
             _ => Fail($"Unknown command '{args[0]}'"),
         };
     }
