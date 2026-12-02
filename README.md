@@ -14,13 +14,14 @@ A client creates a plan (which sensors, how fast, how much buffer) and receives 
 too slow, the oldest samples are dropped and counted, never lost silently.
 
 There are two designs, chosen with `--design`: **coupled** (loop and collectors share data under a lock) and
-**decoupled** (the loop writes to a lock-free ring and never waits).
+**decoupled** (the loop writes to a lock-free ring and never waits). `coupledNaive` is a deliberately careless
+version of the first, used for comparison.
 
 All sensor data is simulated. The timings are real measurements.
 
-**Result (Apple M1 Pro, 3 runs per setting):** collecting data did not measurably disturb the control loop, and the
-two designs did not differ clearly in jitter. The decoupled design used about 35 to 43% less server CPU with 20
-clients. Details and caveats are in [results.md](results.md).
+**Result (Apple M1 Pro):** collecting data did not disturb the control loop, and a stalled client could not stall it.
+The decoupled design used about 40% less server CPU with 20 clients, but it did not improve jitter: its p99 was
+slightly higher than the lock-based design's. Details and caveats are in [results.md](results.md).
 
 ## Run it
 

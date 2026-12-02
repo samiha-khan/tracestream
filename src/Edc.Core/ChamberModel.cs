@@ -61,8 +61,6 @@ public sealed class ChamberModel
     }
 
     public double TrueTemperature => _temp;
-    public double TruePressure => _pressure;
-    public double SimulatedSeconds => _time;
 
     /// <summary>Advance the true state by <paramref name="dtSeconds"/> with heater power <paramref name="heaterPower"/> (0..1).</summary>
     public void Advance(double dtSeconds, double heaterPower)

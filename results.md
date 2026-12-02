@@ -1,26 +1,26 @@
 # Results
 
 Does high-frequency data collection disturb the control loop, and how much does separating the data path from
-the control path help? Everything below was measured with the code in this repository. Raw data is in
-[`results/mac-benchmark.json`](results/mac-benchmark.json) and the full generated tables are in
-[`results/mac-tables.md`](results/mac-tables.md).
+the control path help? Everything below was measured with the code in this repository. Raw data and the full
+generated tables are in [`results/`](results/).
 
 Modeled on SEMI EDA concepts. This is not an implementation of, and makes no compliance claim about, any SEMI standard.
 All sensor data is simulated.
 
 ## Short answer
 
-- **Collecting data did not disturb the control loop in a way I could measure.** With 0 to 20 clients and 10 Hz to
-  1 kHz per plan, the control loop's timing stayed within the same spread as with no clients, apart from one 46 ms
-  outlier in a single run.
-- **I could not show that the decoupled design (B) has less jitter than the coupled design (A).** The run-to-run spread
-  is larger than the difference between designs in almost every row. In one row (5 clients at 100 Hz) B was clearly
-  worse in all three runs, and I don't know why.
-- **The clear result is CPU.** At 20 clients the decoupled design used about 43% less server CPU at 100 Hz
-  (0.69 vs 1.21 cores) and about 35% less at 1000 Hz (0.80 vs 1.24 cores). The ranges across runs don't overlap.
-- **No samples were dropped in any of the 60 runs**, and no client saw an out-of-order sample. The benchmark
-  clients read as fast as they can, so the buffers never filled. Dropping under a slow client is covered by the
-  tests, not by these numbers.
+- **Collecting data did not disturb the control loop, and the timing did not get worse as load went up.** With 0 to
+  20 clients and 10 Hz to 1 kHz per plan, the loop's timing stayed within the same spread as with no clients.
+- **Separating the data path saves CPU, consistently.** The decoupled design (B) used about 40% less server CPU
+  than the coupled design (A) at 20 clients, on every data set (Mac, and a Linux VM), with non-overlapping ranges.
+- **It did not improve jitter, and at 20 clients it was slightly worse at p99.** On the Mac, median p99 was 1175 us
+  for B vs 669 us for A at 100 Hz, and 1492 vs 812 us at 1 kHz. On the Linux VM it was 475 vs 64 us. With half the
+  clients stalled the gap was larger (B 1.8 ms, A under 20 us). All of this is well under the 10 ms period, and B's
+  worst case (max) was not worse than A's. I have a guess for why, but I did not prove it (see below).
+- **A careless lock did not hurt.** Holding the lock while handing samples to the plan (A2) behaved like A.
+- **A stalled client does not disturb the loop in any design.** With 10 of 20 clients never reading, the worst-case
+  deviation stayed under 9 ms in every run, about 8,670 samples/s were dropped, and every dropped sample was counted.
+- **No samples were dropped in any of the 96 Mac runs where the clients read at full speed.**
 
 ## What was compared
 
@@ -29,23 +29,24 @@ that became due (the simulated sensors produce 1,000 samples/s). A plan at 10, 1
 10th or every sample.
 
 - **A, coupled.** The loop copies each block into a shared buffer under a lock. Each active plan has its own
-  reader thread that takes the same lock briefly to copy out what it hasn't seen. I wrote the well-behaved version
-  (short critical section, no work while holding the lock), so this is not a test of a careless design.
+  reader thread that takes the same lock briefly to copy out what it hasn't seen.
+- **A2, coupled, careless.** Same as A, but the reader hands samples to its plan (decimation, buffer write, waking
+  the gRPC stream) while still holding the lock.
 - **B, decoupled.** The loop writes into a lock-free ring and returns. It takes no lock and never waits. One
   dispatcher thread reads the ring and feeds every plan.
 
-Everything after the plan buffers (gRPC, protobuf, client connections) is the same in both.
+Everything after the plan buffers (gRPC, protobuf, client connections) is the same in all three.
 
 **Each run:** a fresh server starts in the benchmark process, then 1.5 s of warm-up, then a 15 s measurement window
-with N clients (one plan each, 4 sensors, 1,000-sample buffer, own HTTP/2 connection, reading as fast as possible).
-The clients run in a separate process on the same machine. Jitter is |time between iteration starts - 10 ms|.
-Settings were run interleaved, 3 repetitions each, alternating which design went first.
+with N clients (one plan each, 4 sensors, 1,000-sample buffer, own HTTP/2 connection). The clients run in a separate
+process on the same machine. Jitter is |time between iteration starts - 10 ms|. Settings were run interleaved,
+alternating which design went first. Deviation is in microseconds.
 
-## Main result: Apple M1 Pro
+## Apple M1 Pro: 0 to 20 clients, designs A and B
 
 Apple M1 Pro, 8 logical cores, macOS (Darwin 25.6.0, arm64), .NET 8.0.34. The tool prints the CPU as "unknown" on
-macOS, so I read the name with `sysctl`. Run on a laptop with `caffeinate`; I did not control the power mode.
-Values are the mean of 3 runs. Deviation is in microseconds.
+macOS, so I read the name with `sysctl`. A laptop run with `caffeinate`; I did not control the power mode.
+60 runs, 3 per setting. Values are means. Full tables: [`results/mac-tables.md`](results/mac-tables.md).
 
 | Clients | Rate | p99 A | p99 B | max A | max B | CPU A (cores) | CPU B (cores) |
 |---:|---:|---:|---:|---:|---:|---:|---:|
@@ -60,31 +61,56 @@ Values are the mean of 3 runs. Deviation is in microseconds.
 | 20 | 100 Hz | 512 | 1039 | 3886 | 4419 | 1.21 | 0.69 |
 | 20 | 1000 Hz | 453 | 474 | 2795 | 15674 | 1.24 | 0.80 |
 
-What the table shows:
+- p50 deviation was about 0.4 to 0.6 us in every row. The tail is large: with no clients at all p99 is about
+  2 to 3 ms, so that is the operating system's timer behaviour, not data collection.
+- With 20 clients at 100 and 1000 Hz, p99 was often far lower than with none (tens of microseconds in some runs).
+- One B run at 20 clients and 1000 Hz had a 46 ms worst case, which is why that row's mean max is high. It happened once.
 
-- **The median is tiny and the tail is large.** p50 deviation was about 0.4 to 0.6 us in every row, but p99 was
-  about 2 to 3 ms with no clients at all. That is the operating system's timer behaviour, not data collection.
-- **More load did not make the tail worse.** With 20 clients at 100 and 1000 Hz, p99 was often far lower than with
-  none, sometimes tens of microseconds (A: 58.6, 43.6, 14.4, 9.8; B: 12.2, 1.4). Individual runs swing between about 1 us and 5,000 us. I
-  suspect busy cores stay awake and sleeps wake more precisely, but I did not test that.
-- **A vs B jitter is not settled.** The p99 ranges overlap in 9 of 10 rows. The exception is 5 clients at 100 Hz,
-  where B was worse in all three runs (p99 2060 to 4348 us vs 98 to 1230 us for A). One B run at 20 clients and
-  1000 Hz had a 46 ms worst case, which is why the mean max for that row is so high. It happened once.
-- **CPU is consistent.** B used less server CPU from 5 clients at 100 Hz upward, and the ranges don't overlap at
-  5 x 100 Hz, 20 x 10 Hz, 20 x 100 Hz and 20 x 1000 Hz. With one client the two are equal.
-- **GC pauses were similar** for both designs (about 31 vs 32 ms per window at 20 x 1000 Hz).
+## Apple M1 Pro: three designs at 20 clients
 
-## Second data point: Linux VM
+36 runs, 6 per cell. Medians (range), so one outlier cannot move a cell. Full tables:
+[`results/mac-three-tables.md`](results/mac-three-tables.md).
 
-An earlier full run on a 4-vCPU Xeon VM (Ubuntu 24.04, 72 runs, including 50 and 100 clients) is in
-[`results/benchmark.json`](results/benchmark.json) and [`results/stress.json`](results/stress.json). It points the same
-way: no measurable jitter difference at up to 20 clients, no dropped samples, and a clear CPU difference
-(20 clients at 1 kHz: 0.55 cores for A vs 0.26 for B; 100 clients: 1.26 vs 0.42). Its tail was much smaller than the
-Mac's (p99 about 160 to 240 us with no clients), and at 50 and 100 clients both designs had worst cases of tens of
-milliseconds along with GC pauses. I did not find the cause.
+| Rate | Design | p99 | max | Server CPU (cores) |
+|---:|---|---:|---:|---:|
+| 100 Hz | A | 669 (7-950) | 6289 (1784-9338) | 1.06 |
+| 100 Hz | A2 | 706 (447-1644) | 5236 (3164-10779) | 1.06 |
+| 100 Hz | B | 1175 (901-2614) | 5726 (2595-10076) | 0.62 |
+| 1000 Hz | A | 812 (9-1379) | 8848 (1630-24927) | 1.14 |
+| 1000 Hz | A2 | 199 (74-676) | 3689 (1296-20374) | 1.17 |
+| 1000 Hz | B | 1492 (1113-2554) | 5348 (3170-10964) | 0.70 |
 
-Timer check on the same VM ([`results/timer.txt`](results/timer.txt)): `Thread.Sleep(1)` takes about 1.1 ms, so
-a loop that only sleeps can't hit a 10 ms deadline closely. Running the loop alone for 20 s:
+B uses about 42% less CPU at 100 Hz and about 39% less at 1000 Hz. B's p99 is higher than A's at both rates, with
+only a small overlap in the ranges. The max column shows no consistent difference. A2 is not worse than A.
+
+## Apple M1 Pro: stalled clients
+
+20 clients at 1000 Hz, 10 of them attach a stream and never read it. 9 runs, 3 per design, medians (range).
+Full tables: [`results/mac-stalled-tables.md`](results/mac-stalled-tables.md).
+
+| Design | p99 | max | Server CPU (cores) |
+|---|---:|---:|---:|
+| A | 6.4 (6.1-18.5) | 245 (28-7128) | 0.97 |
+| A2 | 8.8 (6.5-11.8) | 32 (20-2997) | 0.93 |
+| B | 1774 (1270-1935) | 6165 (4652-8714) | 0.56 |
+
+In all three designs, about 10,659 samples/s were delivered and about 8,666/s dropped. The ten stalled plans keep
+1,000 samples each in their buffers, about 667/s over the window, so delivered + dropped + buffered is about 19,990
+of the 20,000 samples/s produced. The control loop's worst case stayed under 9 ms in every run. So a stalled client
+costs that client its own samples, not the loop its timing.
+
+## Linux VM, second data point
+
+A 4-vCPU Xeon VM (Ubuntu 24.04), same code. Earlier runs ([`results/benchmark.json`](results/benchmark.json), 72 runs
+including 50 and 100 clients) showed the same CPU gap: 20 clients at 1 kHz used 0.55 cores for A vs 0.26 for B, and
+100 clients 1.26 vs 0.42. A later 11-run sample at 20 clients and 1 kHz gave median p99 of 64 us for A, 84 us for A2
+and 475 us for B, with CPU 0.58 to 0.68, 0.57 to 0.63 and 0.26 to 0.31 cores. Two A2 runs in an early 3-run batch had
+118 ms and 150 ms worst cases, but `Publish` took under 100 us in both, so the loop was not waiting on the lock. They
+did not reappear in 8 further runs, and I could not explain them. Stalled clients on this VM also left the loop's
+worst case under 8 ms in all three designs.
+
+Timer check ([`results/timer.txt`](results/timer.txt)): `Thread.Sleep(1)` takes about 1.1 ms, so a loop that only
+sleeps can't hit a 10 ms deadline closely. Running the loop alone for 20 s:
 
 | Scheduling | p50 deviation | p99 | max |
 |---|---:|---:|---:|
@@ -95,36 +121,43 @@ I did not run the timer check on the Mac.
 
 ## Why it looks like this
 
-What the data shows: A runs one polling thread per plan, each taking the shared lock about 1,000 times a second at
-1 kHz, so more plans means more CPU. B has one dispatcher thread however many plans exist. That matches the CPU gap.
+What the data shows: A runs one polling thread per plan, so more plans means more CPU. B has one dispatcher thread
+however many plans exist. That matches the CPU gap.
 
 What I think but did not prove:
 
-- A's lock didn't hurt jitter because the critical section is a few microseconds long and the machine had spare cores.
-  I'd expect trouble if a reader were descheduled while holding the lock, but I didn't push the machine that hard.
-- B's costs: data reaches clients by polling (up to about 1 ms of delay), the ring has a fixed size (8,192
+- **Why B's p99 is higher.** With no clients p99 is already about 2.5 ms, and it falls as the CPU gets busier. A and A2
+  keep about one core busy; B keeps about 0.6 to 0.7. My guess is that when cores sit idle, waking the sleeping control
+  thread takes longer, so doing less work gives worse timing. A test would be to add a busy background thread to B and
+  see whether its p99 falls to match A. I haven't run it.
+- **Why a careless lock did not hurt.** The critical section is still short, and the machine had spare cores. Trouble
+  would need a reader descheduled while holding the lock, which I never saw.
+- **B's own costs.** Data reaches clients by polling (up to about 1 ms of delay), the ring has a fixed size (8,192
   samples) beyond which new samples are dropped and counted, and one dispatcher serves every plan.
-- Unexplained: why B was clearly worse at 5 clients x 100 Hz, and why the client load generator itself used
-  less CPU with B at 20 x 100 Hz (0.54 vs 1.06 cores).
+
+Unexplained: why B was clearly worse at 5 clients and 100 Hz in the first Mac run, and why A2's p99 was lowest at
+1000 Hz.
 
 ## Limits
 
 - One laptop and one VM, no real-time scheduling, no isolated cores. Clients share the server's cores over loopback,
   so this is not a network test.
-- 3 runs per setting, reported as mean and range, with no significance tests. A 15 s window is 1,500 iterations, so
-  p99.9 and max are nearly the same number and are the noisiest columns.
-- The benchmark never overflowed a buffer. The drop-oldest policy and the accounting are checked in the tests.
+- 3 to 11 runs per setting, with no significance tests. A 15 s window is 1,500 iterations, so p99.9 and max are nearly
+  the same number and are the noisiest columns.
+- A2 is one careless variant. Other careless designs, for example serializing under the lock, were not tested.
+- Only one kind of stalled client was tested (never reads). Slow-but-reading clients were not.
 - Windows was not tested. Its timer behaves differently from Linux and macOS.
-- The coupled design is the careful version, so the gap to B is on the small side compared with a careless lock.
-- The Linux run stopped once at run 46 because my load generator crashed on shutdown. I fixed the client and resumed;
-  the note is recorded in `results/benchmark.json`. The Mac run completed in one go.
+- The first Linux run stopped once at run 46 because my load generator crashed on shutdown. I fixed the client and
+  resumed; the note is recorded in `results/benchmark.json`. The Mac runs completed in one go.
 
 ## Reproduce
 
 ```bash
 dotnet build -c Release && dotnet test -c Release
 dotnet src/Edc.Bench/bin/Release/net8.0/Edc.Bench.dll bench --seconds 15 --reps 3 --out results/mac-benchmark.json
-dotnet src/Edc.Bench/bin/Release/net8.0/Edc.Bench.dll report --in results/mac-benchmark.json --out results/mac-tables.md
+dotnet src/Edc.Bench/bin/Release/net8.0/Edc.Bench.dll bench --seconds 15 --reps 6 --clients 20 --rates 100,1000 --designs coupled,coupledNaive,decoupled --out results/mac-three-designs.json
+dotnet src/Edc.Bench/bin/Release/net8.0/Edc.Bench.dll bench --seconds 15 --reps 3 --clients 20 --rates 1000 --stalled 10 --designs coupled,coupledNaive,decoupled --out results/mac-stalled.json
+dotnet src/Edc.Bench/bin/Release/net8.0/Edc.Bench.dll report --in results/mac-three-designs.json --out results/mac-three-tables.md
 ```
 
-The benchmark takes about 20 minutes. Run it on an otherwise idle machine. If it is interrupted, add `--resume`.
+The three runs take about 30 minutes together. Run them on an otherwise idle machine. If one is interrupted, add `--resume`.

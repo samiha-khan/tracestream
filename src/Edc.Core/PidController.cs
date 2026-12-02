@@ -33,10 +33,4 @@ public sealed class PidController
 
         return output;
     }
-
-    public void Reset()
-    {
-        _integral = 0;
-        _first = true;
-    }
 }

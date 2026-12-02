@@ -16,6 +16,4 @@ public static class Clock
 
     /// <summary>Unix-epoch nanoseconds for a given Stopwatch timestamp.</summary>
     public static long UnixNsFromTicks(long stopwatchTicks) => AnchorUnixNs + TicksToNs(stopwatchTicks - AnchorTicks);
-
-    public static long NowUnixNs() => UnixNsFromTicks(Stopwatch.GetTimestamp());
 }

@@ -7,6 +7,12 @@ public enum DesignMode
 
     /// <summary>Design B: control loop writes to a lock-free ring and never waits on collection.</summary>
     Decoupled,
+
+    /// <summary>
+    /// Design A, careless version: same as Coupled, except each reader hands samples to its plan
+    /// (decimation, buffer write, waking the gRPC stream) while still holding the lock.
+    /// </summary>
+    CoupledNaive,
 }
 
 public sealed record DataPathOptions
@@ -38,6 +44,7 @@ public static class DataPath
     public static IDataPath Create(DesignMode design, DataPathOptions? options = null) => design switch
     {
         DesignMode.Coupled => new CoupledDataPath(options ?? new()),
+        DesignMode.CoupledNaive => new CoupledDataPath(options ?? new(), offerUnderLock: true),
         DesignMode.Decoupled => new DecoupledDataPath(options ?? new()),
         _ => throw new ArgumentOutOfRangeException(nameof(design)),
     };
@@ -159,11 +166,13 @@ public sealed class DecoupledDataPath : IDataPath
 /// Design A. The control loop writes samples into a shared history buffer while holding a lock; every
 /// active plan has a reader thread that takes the same lock to copy out the samples it has not seen yet.
 /// The critical sections are deliberately short (a memcpy-sized loop, no decimation, no allocation, no I/O):
-/// this is the well-written version of the coupled design, not a strawman.
+/// this is the well-written version of the coupled design, not a strawman. With offerUnderLock the reader does
+/// the plan's work inside the critical section too, which is the careless version.
 /// </summary>
 public sealed class CoupledDataPath : IDataPath
 {
     private readonly DataPathOptions _o;
+    private readonly bool _offerUnderLock;
     private readonly object _lock = new();
     private readonly SensorSample[] _history;
     private readonly long _mask;
@@ -174,16 +183,17 @@ public sealed class CoupledDataPath : IDataPath
     private PlanRegistry? _registry;
     private bool _started;
 
-    public CoupledDataPath(DataPathOptions options)
+    public CoupledDataPath(DataPathOptions options, bool offerUnderLock = false)
     {
         _o = options;
+        _offerUnderLock = offerUnderLock;
         int capacity = 1;
         while (capacity < options.BufferCapacity) capacity <<= 1;
         _history = new SensorSample[capacity];
         _mask = capacity - 1;
     }
 
-    public DesignMode Design => DesignMode.Coupled;
+    public DesignMode Design => _offerUnderLock ? DesignMode.CoupledNaive : DesignMode.Coupled;
 
     public void Publish(ReadOnlySpan<SensorSample> block)
     {
@@ -296,6 +306,12 @@ public sealed class CoupledDataPath : IDataPath
             if (_thread.IsAlive && Thread.CurrentThread != _thread) _thread.Join();
         }
 
+        private void Offer(SensorSample[] local, long missed, int n)
+        {
+            if (missed > 0) _plan.OfferGap(missed);
+            for (int k = 0; k < n; k++) _plan.Offer(in local[k]);
+        }
+
         private void Run()
         {
             var local = new SensorSample[256];
@@ -318,9 +334,9 @@ public sealed class CoupledDataPath : IDataPath
                         }
                         n = (int)Math.Min(avail, local.Length);
                         for (int k = 0; k < n; k++) local[k] = _path._history[(cursor + k) & _path._mask];
+                        if (_path._offerUnderLock) Offer(local, missed, n);
                     }
-                    if (missed > 0) _plan.OfferGap(missed);
-                    for (int k = 0; k < n; k++) _plan.Offer(in local[k]);
+                    if (!_path._offerUnderLock) Offer(local, missed, n);
                     Volatile.Write(ref _cursor, cursor + n);
                     if (n < local.Length) break;
                 }

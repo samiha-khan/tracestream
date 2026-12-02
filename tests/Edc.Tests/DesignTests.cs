@@ -195,6 +195,7 @@ public class EndToEndDesignTests
 
     [Theory]
     [InlineData(DesignMode.Coupled)]
+    [InlineData(DesignMode.CoupledNaive)]
     [InlineData(DesignMode.Decoupled)]
     public void Delivered_plus_dropped_equals_produced_under_load_with_fast_and_stalled_clients(DesignMode design)
     {

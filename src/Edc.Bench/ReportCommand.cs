@@ -8,6 +8,17 @@ internal static class ReportCommand
 {
     private sealed record Agg(double Mean, double Min, double Max, double Std, int N);
 
+    // Column order and labels. A file only gets columns for the designs it actually contains.
+    private static readonly (string Name, string Label)[] AllDesigns =
+    {
+        ("Coupled", "A: coupled"),
+        ("CoupledNaive", "A2: coupled, lock held while offering"),
+        ("Decoupled", "B: decoupled"),
+    };
+
+    private static List<(string Name, string Label)> DesignsIn(BenchFile f) =>
+        AllDesigns.Where(d => f.Runs.Any(r => r.Design == d.Name)).ToList();
+
     public static int Run(Dictionary<string, string> opts)
     {
         string path = opts.TryGetValue("in", out var i) ? i : "results/benchmark.json";
@@ -30,11 +41,12 @@ internal static class ReportCommand
         sb.AppendLine($"- Runtime: {e.Runtime} (server GC: {e.ServerGc})");
         sb.AppendLine($"- Control period: {s.ControlPeriodMs} ms; sensor stream: {s.SensorRateHz} Hz; spin threshold: {s.SpinThresholdMs} ms");
         sb.AppendLine($"- Per run: {s.WarmupSeconds} s warm-up, then a {s.WindowSeconds} s measurement window; {s.Repetitions} repetitions per configuration");
-        sb.AppendLine($"- Each client: 1 plan, {s.SensorsPerPlan} sensors, buffer {s.PlanBufferSamples} samples, own HTTP/2 connection, reads as fast as it can");
+        sb.AppendLine($"- Each client: 1 plan, {s.SensorsPerPlan} sensors, buffer {s.PlanBufferSamples} samples, own HTTP/2 connection, reads as fast as it can unless a note says otherwise");
         sb.AppendLine($"- Run started (UTC): {f.StartedUtc}");
         foreach (var note in f.Notes) sb.AppendLine($"- Note: {note}");
         sb.AppendLine();
-        sb.AppendLine("Cells are `mean (min-max)` over the repetitions. **A** = coupled (lock), **B** = decoupled (lock-free ring).");
+        string a2 = DesignsIn(f).Any(d => d.Name == "CoupledNaive") ? " **A2** = the same with the lock held while handing samples to the plan," : "";
+        sb.AppendLine($"Cells are `mean (min-max)` over the repetitions. **A** = coupled (lock),{a2} **B** = decoupled (lock-free ring).");
         sb.AppendLine();
 
         var keys = f.Runs.Select(r => (r.Clients, r.RateHz)).Distinct().OrderBy(k => k.Clients).ThenBy(k => k.RateHz).ToList();
@@ -65,21 +77,25 @@ internal static class ReportCommand
         sb.AppendLine();
         sb.AppendLine("Each cell pools every run with that client count (3 repetitions x number of rates). Lower is better.");
         sb.AppendLine();
-        sb.AppendLine("| Clients | Runs per design | Metric | A mean | A median | B mean | B median |");
-        sb.AppendLine("|---:|---:|---|---:|---:|---:|---:|");
+        var designs = DesignsIn(f);
+        sb.AppendLine("| Clients | Runs per design | Metric | " + string.Join(" | ", designs.Select(d => $"{Short(d.Label)} mean | {Short(d.Label)} median")) + " |");
+        sb.AppendLine("|---:|---:|---|" + string.Join("", designs.Select(_ => "---:|---:|")));
         foreach (int clients in f.Runs.Select(r => r.Clients).Distinct().OrderBy(x => x))
         {
-            var a = f.Runs.Where(r => r.Design == "Coupled" && r.Clients == clients).ToList();
-            var b = f.Runs.Where(r => r.Design == "Decoupled" && r.Clients == clients).ToList();
-            if (a.Count == 0 || b.Count == 0) continue;
+            var groups = designs.Select(d => f.Runs.Where(r => r.Design == d.Name && r.Clients == clients).ToList()).ToList();
+            if (groups.Any(g => g.Count == 0)) continue;
             void Row(string name, Func<RunRecord, double> m) =>
-                sb.AppendLine($"| {clients} | {a.Count} / {b.Count} | {name} | {Num(a.Average(m))} | {Num(Median(a.Select(m)))} | {Num(b.Average(m))} | {Num(Median(b.Select(m)))} |");
+                sb.AppendLine($"| {clients} | {string.Join(" / ", groups.Select(g => g.Count))} | {name} | " +
+                              string.Join(" | ", groups.Select(g => $"{Num(g.Average(m))} | {Num(Median(g.Select(m)))}")) + " |");
             Row("deviation p99 (us)", r => r.P99DevUs);
             Row("deviation max (us)", r => r.MaxDevUs);
+            Row("time inside Publish p99 (us)", r => r.PublishP99Us);
             Row("server CPU (cores)", r => r.ServerCpuCores);
         }
         sb.AppendLine();
     }
+
+    private static string Short(string label) => label.Split(':')[0];
 
     private static double Median(IEnumerable<double> values)
     {
@@ -93,14 +109,21 @@ internal static class ReportCommand
     {
         sb.AppendLine($"#### {title}");
         sb.AppendLine();
-        sb.AppendLine("| Clients | Rate/plan | A: coupled | B: decoupled | B / A (means) |");
-        sb.AppendLine("|---:|---:|---:|---:|---:|");
+        var designs = DesignsIn(f);
+        bool ratio = designs.Any(d => d.Name == "Coupled") && designs.Any(d => d.Name == "Decoupled");
+        sb.AppendLine("| Clients | Rate/plan | " + string.Join(" | ", designs.Select(d => d.Label)) + (ratio ? " | B / A (means) |" : " |"));
+        sb.AppendLine("|---:|---:|" + string.Join("", designs.Select(_ => "---:|")) + (ratio ? "---:|" : ""));
         foreach (var (clients, rate) in keys)
         {
-            var a = Aggregate(f, "Coupled", clients, rate, metric);
-            var b = Aggregate(f, "Decoupled", clients, rate, metric);
-            string ratio = a is { Mean: > 0 } && b is not null ? $"{b.Mean / a.Mean:F2}x" : "-";
-            sb.AppendLine($"| {clients} | {(clients == 0 ? "-" : rate + " Hz")} | {Fmt(a)} | {Fmt(b)} | {ratio} |");
+            var cells = designs.Select(d => Aggregate(f, d.Name, clients, rate, metric)).ToList();
+            string line = $"| {clients} | {(clients == 0 ? "-" : rate + " Hz")} | " + string.Join(" | ", cells.Select(Fmt));
+            if (ratio)
+            {
+                var a = Aggregate(f, "Coupled", clients, rate, metric);
+                var b = Aggregate(f, "Decoupled", clients, rate, metric);
+                line += " | " + (a is { Mean: > 0 } && b is not null ? $"{b.Mean / a.Mean:F2}x" : "-");
+            }
+            sb.AppendLine(line + " |");
         }
         sb.AppendLine();
     }

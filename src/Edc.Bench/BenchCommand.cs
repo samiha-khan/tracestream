@@ -25,6 +25,7 @@ public sealed record RunRecord
     public int Clients { get; init; }
     public int RateHz { get; init; }
     public int Rep { get; init; }
+    public int Stalled { get; init; }
     public double WindowSeconds { get; init; }
     public long Iterations { get; init; }
 
@@ -83,6 +84,9 @@ internal static class BenchCommand
         var clientCounts = (opts.TryGetValue("clients", out var c) ? c : "0,1,5,20").Split(',').Select(int.Parse).ToArray();
         var rates = (opts.TryGetValue("rates", out var rt) ? rt : "10,100,1000").Split(',').Select(int.Parse).ToArray();
         string outPath = opts.TryGetValue("out", out var o) ? o : "results/benchmark.json";
+        int stalled = opts.TryGetValue("stalled", out var stl) ? int.Parse(stl) : 0;
+        if (stalled > 0 && clientCounts.Any(n => n > 0 && n < stalled))
+            return Fail("--stalled must not be larger than any non-zero --clients value.");
 
         var configs = new List<(int clients, int rate)>();
         foreach (int n in clientCounts)
@@ -101,6 +105,9 @@ internal static class BenchCommand
             Console.WriteLine($"Resuming: {file.Runs.Count} runs already recorded in {outPath}");
         }
 
+        if (stalled > 0 && !file.Notes.Any(n => n.StartsWith("Stalled", StringComparison.Ordinal)))
+            file.Notes.Add($"Stalled clients: in every run with clients, {stalled} of them attach a stream and never read it; the rest read as fast as they can.");
+
         Console.WriteLine(file.Environment);
         int total = reps * configs.Count * designs.Length;
         Console.WriteLine($"{total} runs x {window} s window (+ warm-up), {reps} repetitions, interleaved");
@@ -117,11 +124,11 @@ internal static class BenchCommand
                 {
                     if (file.Runs.Any(x => x.Design == design.ToString() && x.Clients == clients && x.RateHz == rate && x.Rep == rep))
                         continue; // already measured (resume)
-                    var rec = await RunOne(design, clients, rate, rep, window, warmup);
+                    var rec = await RunOne(design, clients, rate, rep, window, warmup, stalled);
                     file.Runs.Add(rec);
                     done++;
                     Console.WriteLine(
-                        $"[{done,3}/{total}] rep {rep} {design,-9} clients={clients,2} rate={rate,4} Hz | " +
+                        $"[{done,3}/{total}] rep {rep} {design,-12} clients={clients,2} rate={rate,4} Hz | " +
                         $"dev p50 {rec.P50DevUs,7:F1} p99 {rec.P99DevUs,8:F1} max {rec.MaxDevUs,9:F1} us | " +
                         $"delivered {rec.DeliveredPerSec,9:F0}/s dropped {rec.DroppedPerSec,8:F0}/s | " +
                         $"srv {rec.ServerCpuCores:F2} cpu, gc {rec.GcPauseMs,5:F1} ms");
@@ -135,13 +142,19 @@ internal static class BenchCommand
         return 0;
     }
 
+    private static int Fail(string message)
+    {
+        Console.Error.WriteLine(message);
+        return 2;
+    }
+
     private static void Save(BenchFile file, string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         File.WriteAllText(path, JsonSerializer.Serialize(file, new JsonSerializerOptions { WriteIndented = true }));
     }
 
-    private static async Task<RunRecord> RunOne(DesignMode design, int clients, int rate, int rep, double windowSeconds, double warmupSeconds)
+    private static async Task<RunRecord> RunOne(DesignMode design, int clients, int rate, int rep, double windowSeconds, double warmupSeconds, int stalled)
     {
         var options = new ServerOptions { Port = 0, Design = design };
         var app = ServerHost.Build(options, Array.Empty<string>());
@@ -155,7 +168,7 @@ internal static class BenchCommand
         Process? client = null;
         if (clients > 0)
         {
-            client = StartClient(address, clients, rate);
+            client = StartClient(address, clients, rate, stalled);
             await WaitForLine(client, l => l == "READY", TimeSpan.FromSeconds(60), "client READY");
         }
 
@@ -211,6 +224,7 @@ internal static class BenchCommand
             Clients = clients,
             RateHz = rate,
             Rep = rep,
+            Stalled = clients == 0 ? 0 : stalled,
             WindowSeconds = elapsed,
             Iterations = b - a,
             MeanIntervalUs = jitter.MeanIntervalUs,
@@ -237,7 +251,7 @@ internal static class BenchCommand
         };
     }
 
-    private static Process StartClient(string address, int clients, int rate)
+    private static Process StartClient(string address, int clients, int rate, int stalled)
     {
         var psi = new ProcessStartInfo
         {
@@ -249,7 +263,7 @@ internal static class BenchCommand
         if (Path.GetFileNameWithoutExtension(psi.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
             psi.ArgumentList.Add(typeof(BenchCommand).Assembly.Location);
         foreach (var a in new[] { "client", "--address", address, "--clients", clients.ToString(), "--rate", rate.ToString(),
-                                  "--buffer", PlanBuffer.ToString(), "--max-seconds", "300" })
+                                  "--buffer", PlanBuffer.ToString(), "--max-seconds", "300", "--stalled", stalled.ToString() })
             psi.ArgumentList.Add(a);
         return Process.Start(psi)!;
     }

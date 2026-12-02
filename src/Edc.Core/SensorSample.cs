@@ -21,15 +21,6 @@ public static class SensorCatalog
     };
 
     public static bool IsKnown(SensorId id) => id >= SensorId.Temperature && id <= SensorId.GasFlow;
-
-    public static string Unit(SensorId id) => id switch
-    {
-        SensorId.Temperature => "degC",
-        SensorId.Pressure => "mTorr",
-        SensorId.RfPower => "W",
-        SensorId.GasFlow => "sccm",
-        _ => "",
-    };
 }
 
 /// <summary>

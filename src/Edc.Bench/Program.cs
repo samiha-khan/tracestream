@@ -16,8 +16,8 @@ public static class Program
                   timer                          Measure this OS's sleep/spin timer resolution
                   loop [--seconds N] [--period-ms P] [--spin-ms S]
                                                  Run the chamber control loop alone and report jitter
-                  bench [--seconds 15] [--reps 3] [--designs coupled,decoupled]
-                        [--clients 0,1,5,20] [--rates 10,100,1000] [--out results/benchmark.json]
+                  bench [--seconds 15] [--reps 3] [--designs coupled,coupledNaive,decoupled]
+                        [--clients 0,1,5,20] [--rates 10,100,1000] [--stalled K] [--out results/benchmark.json]
                                                  Full benchmark: control-loop jitter vs. clients and plan rate
                   report [--in results/benchmark.json] [--out FILE]
                                                  Render benchmark JSON as Markdown tables

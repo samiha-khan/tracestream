@@ -18,6 +18,7 @@ public sealed record ClientReport(
 /// <summary>
 /// Load generator, run as its own process so client-side allocations and GC do not pollute the server's.
 /// Each simulated client has its own HTTP/2 connection and its own plan, and reads as fast as it can.
+/// With --stalled K, the first K clients attach their stream and then never read it.
 /// Prints READY once every client has received data, runs until stdin closes (or a safety timeout),
 /// then prints one RESULT line.
 /// </summary>
@@ -30,6 +31,7 @@ internal static class ClientCommand
         uint rate = uint.Parse(opts["rate"]);
         double maxSeconds = opts.TryGetValue("max-seconds", out var m) ? double.Parse(m) : 120;
         uint bufferSize = opts.TryGetValue("buffer", out var b) ? uint.Parse(b) : 1000;
+        int stalled = opts.TryGetValue("stalled", out var st) ? int.Parse(st) : 0;
 
         using var stop = new CancellationTokenSource();
         stop.CancelAfter(TimeSpan.FromSeconds(maxSeconds));
@@ -40,7 +42,7 @@ internal static class ClientCommand
         int ready = 0;
         var allReady = new TaskCompletionSource();
 
-        var tasks = Enumerable.Range(0, clients).Select(i => RunOne(i, address, rate, bufferSize, stop.Token, () =>
+        var tasks = Enumerable.Range(0, clients).Select(i => RunOne(i, address, rate, bufferSize, i < stalled, stop.Token, () =>
         {
             if (Interlocked.Increment(ref ready) == clients) allReady.TrySetResult();
         })).ToArray();
@@ -61,7 +63,7 @@ internal static class ClientCommand
     }
 
     private static async Task<(long received, long gaps, long outOfOrder)> RunOne(
-        int index, string address, uint rate, uint bufferSize, CancellationToken ct, Action onFirstData)
+        int index, string address, uint rate, uint bufferSize, bool stall, CancellationToken ct, Action onFirstData)
     {
         long received = 0, gaps = 0, outOfOrder = 0;
         using var channel = GrpcChannel.ForAddress(address);
@@ -78,6 +80,14 @@ internal static class ClientCommand
         try
         {
             using var call = client.StreamTraces(new StreamTracesRequest { PlanId = plan.PlanId }, headers, cancellationToken: ct);
+            if (stall)
+            {
+                // Stream is attached once the server sends its first batch. After that, never read: the server's
+                // writes back up, this plan's buffer fills, and the server has to drop samples.
+                await call.ResponseHeadersAsync;
+                onFirstData();
+                await Task.Delay(Timeout.Infinite, ct);
+            }
             while (await call.ResponseStream.MoveNext(ct))
             {
                 foreach (var s in call.ResponseStream.Current.Samples)
