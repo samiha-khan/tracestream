@@ -16,7 +16,11 @@ too slow, the oldest samples are dropped and counted, never lost silently.
 There are two designs, chosen with `--design`: **coupled** (loop and collectors share data under a lock) and
 **decoupled** (the loop writes to a lock-free ring and never waits).
 
-All sensor data is simulated. The timings are real measurements. Numbers and caveats are in [results.md](results.md).
+All sensor data is simulated. The timings are real measurements.
+
+**Result (Apple M1 Pro, 3 runs per setting):** collecting data did not measurably disturb the control loop, and the
+two designs did not differ clearly in jitter. The decoupled design used about 35 to 43% less server CPU with 20
+clients. Details and caveats are in [results.md](results.md).
 
 ## Run it
 
