@@ -1,6 +1,6 @@
 # equipment-data-collection
 
-[![CI](https://github.com/samiha-khan/equipment-data-collection/actions/workflows/ci.yml/badge.svg)](https://github.com/samiha-khan/equipment-data-collection/actions/workflows/ci.yml)
+[![CI](https://github.com/samiha-khan/tracestream/actions/workflows/ci.yml/badge.svg)](https://github.com/samiha-khan/tracestream/actions/workflows/ci.yml)
 
 A C# / .NET 8 experiment in keeping **high-frequency equipment data collection out of the control loop**,
 modeled on SEMI EDA ("Interface A") concepts: clients define data collection plans at runtime and receive trace
